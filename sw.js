@@ -1,4 +1,4 @@
-const CACHE_NAME = 'family-success-diary-v2';
+const CACHE_NAME = 'family-success-diary-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,7 +7,9 @@ const APP_SHELL = [
   './config.js',
   './app.js',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './apple-touch-icon.png',
+  './icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {
