@@ -23,6 +23,15 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Prevent iOS Safari auto-zoom on input/textarea focus (requires >= 16px) */
+@media (max-width: 768px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 body {
   background-color: var(--bg-paper);
   background-image: radial-gradient(#E5DACB 0.85px, transparent 0.85px);

@@ -1158,6 +1158,7 @@
       const created = await DataAPI.createEntries(state.pin, state.currentAuthor, entryDate, items);
       state.entries = [...created, ...state.entries];
       textarea.value = '';
+      textarea.blur();
       // If user backdated into another month, optionally keep heatmap synced or stay; if filtered to another date, clear date filter so they see their new post
       if (state.selectedDateFilter && state.selectedDateFilter !== entryDate) {
         state.selectedDateFilter = null;
