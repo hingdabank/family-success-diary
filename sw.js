@@ -1,7 +1,8 @@
-const CACHE_NAME = 'family-success-diary-v1';
+const CACHE_NAME = 'family-success-diary-v2';
 const APP_SHELL = [
   './',
   './index.html',
+  './tailwind.min.css',
   './styles.css',
   './config.js',
   './app.js',
@@ -23,24 +24,30 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-first for app shell so Cloudflare Pages updates arrive right away
+// Stale-While-Revalidate for app shell: instant open from cache + silent background update
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Skip Supabase API requests from service worker caching
+  // Never cache Supabase API requests in Service Worker
   if (url.hostname.includes('supabase.co')) return;
 
   if (url.origin === self.location.origin) {
     event.respondWith(
-      fetch(req)
-        .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          return res;
-        })
-        .catch(() => caches.match(req))
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        const networkPromise = fetch(req)
+          .then((res) => {
+            if (res && res.ok) {
+              cache.put(req, res.clone());
+            }
+            return res;
+          })
+          .catch(() => cached);
+
+        return cached || networkPromise;
+      })
     );
   }
 });

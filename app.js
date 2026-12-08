@@ -21,7 +21,8 @@
     PIN: 'fsd_verified_pin_v1',
     AUTHOR: 'fsd_last_author_v1',
     DEMO_ENTRIES: 'fsd_demo_entries_v1',
-    DEMO_TAGS: 'fsd_demo_tags_v1'
+    DEMO_TAGS: 'fsd_demo_tags_v1',
+    CLOUD_SNAPSHOT: 'fsd_cloud_snapshot_v1'
   };
 
   const DEFAULT_TAGS = {
@@ -156,12 +157,52 @@
     state.currentAuthor = 'dada';
   }
 
-  let supabaseClient = null;
-  if (IS_CLOUD_MODE && window.supabase && typeof window.supabase.createClient === 'function') {
-    supabaseClient = window.supabase.createClient(
-      CONFIG.SUPABASE_URL.trim(),
-      CONFIG.SUPABASE_ANON_KEY.trim()
-    );
+  const SUPABASE_BASE_URL = IS_CLOUD_MODE ? CONFIG.SUPABASE_URL.trim().replace(/\/+$/, '') : '';
+  const SUPABASE_API_KEY = IS_CLOUD_MODE ? CONFIG.SUPABASE_ANON_KEY.trim() : '';
+
+  async function callRpc(fnName, params) {
+    const res = await fetch(`${SUPABASE_BASE_URL}/rest/v1/rpc/${fnName}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_API_KEY
+      },
+      body: JSON.stringify(params || {})
+    });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch (_) {
+      data = text;
+    }
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error_description || data.hint)) || `HTTP_${res.status}`;
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  function loadCloudSnapshot() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.CLOUD_SNAPSHOT);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.entries)) return null;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveCloudSnapshot(entries, familyTags) {
+    if (!IS_CLOUD_MODE) return;
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.CLOUD_SNAPSHOT,
+        JSON.stringify({ entries, familyTags, savedAt: Date.now() })
+      );
+    } catch (_) {}
   }
 
   // ==================== 3. 工具函数 ====================
@@ -428,6 +469,7 @@
     const msg = String(err && (err.message || err.details || err));
     if (msg.includes('INVALID_PIN')) {
       localStorage.removeItem(STORAGE_KEYS.PIN);
+      localStorage.removeItem(STORAGE_KEYS.CLOUD_SNAPSHOT);
       state.pin = '';
       showPinGate(true);
       showToast('家庭暗号已失效，请重新输入');
@@ -443,20 +485,21 @@
       if (!IS_CLOUD_MODE) {
         return String(pin).trim() === DEMO_PIN;
       }
-      const { data, error } = await supabaseClient.rpc('verify_pin', { p_pin: pin });
-      if (error) throw error;
+      const data = await callRpc('verify_pin', { p_pin: pin });
       return Boolean(data);
     },
 
     async fetchAll(pin) {
       if (!IS_CLOUD_MODE) {
+        if (String(pin).trim() !== DEMO_PIN) {
+          throw new Error('INVALID_PIN');
+        }
         return {
           entries: loadDemoEntries(),
           familyTags: loadDemoTags()
         };
       }
-      const { data, error } = await supabaseClient.rpc('get_initial_data', { p_pin: pin });
-      if (error) throw error;
+      const data = await callRpc('get_initial_data', { p_pin: pin });
       const ft = (data && data.family_tags) || {};
       return {
         entries: Array.isArray(data && data.entries) ? data.entries : [],
@@ -485,13 +528,12 @@
         saveDemoEntries(all);
         return created;
       }
-      const { data, error } = await supabaseClient.rpc('create_entries', {
+      const data = await callRpc('create_entries', {
         p_pin: pin,
         p_author: author,
         p_entry_date: entryDate,
         p_items: items
       });
-      if (error) throw error;
       return Array.isArray(data) ? data : [];
     },
 
@@ -510,15 +552,13 @@
         saveDemoEntries(all);
         return all[idx];
       }
-      const { data, error } = await supabaseClient.rpc('update_entry', {
+      return await callRpc('update_entry', {
         p_pin: pin,
         p_id: id,
         p_content: content,
         p_tags: tags,
         p_entry_date: entryDate
       });
-      if (error) throw error;
-      return data;
     },
 
     async deleteEntry(pin, id) {
@@ -527,11 +567,10 @@
         saveDemoEntries(all);
         return true;
       }
-      const { data, error } = await supabaseClient.rpc('delete_entry', {
+      const data = await callRpc('delete_entry', {
         p_pin: pin,
         p_id: id
       });
-      if (error) throw error;
       return Boolean(data);
     },
 
@@ -546,13 +585,11 @@
         saveDemoEntries(all);
         return curr;
       }
-      const { data, error } = await supabaseClient.rpc('increment_reaction', {
+      return await callRpc('increment_reaction', {
         p_pin: pin,
         p_id: id,
         p_reaction: reactionKey
       });
-      if (error) throw error;
-      return data;
     },
 
     async saveMemberTags(pin, member, tags) {
@@ -562,12 +599,11 @@
         saveDemoTags(all);
         return tags;
       }
-      const { data, error } = await supabaseClient.rpc('save_member_tags', {
+      const data = await callRpc('save_member_tags', {
         p_pin: pin,
         p_member: member,
         p_tags: tags
       });
-      if (error) throw error;
       return Array.isArray(data) ? data : tags;
     }
   };
@@ -586,6 +622,7 @@
 
   function renderAll() {
     sortEntriesInPlace();
+    saveCloudSnapshot(state.entries, state.familyTags);
     renderAuthorSwitcher();
     renderComposer();
     renderTodayEnergy();
@@ -1497,19 +1534,24 @@
     submitBtn.textContent = '验证中...';
 
     try {
-      const ok = await DataAPI.verifyPin(pin);
-      if (!ok) {
-        errEl.classList.remove('hidden');
-        return false;
-      }
+      // 单次请求同时完成暗号校验与拉取全量数据（减少一半网络往返）
+      const data = await DataAPI.fetchAll(pin);
       state.pin = pin;
       localStorage.setItem(STORAGE_KEYS.PIN, pin);
-      await loadAndRenderApp();
+      state.entries = data.entries;
+      state.familyTags = data.familyTags;
+      document.getElementById('entry-date-input').value = getTodayStr();
+      renderAll();
       showPinGate(false);
       return true;
     } catch (err) {
-      console.error(err);
-      errEl.textContent = '连接云端失败，请检查 config.js 配置或网络';
+      const msg = String(err && (err.message || err));
+      if (msg.includes('INVALID_PIN')) {
+        errEl.textContent = '暗号不对哦，再试一次吧~';
+      } else {
+        console.error(err);
+        errEl.textContent = '连接云端失败，请检查 config.js 配置或网络';
+      }
       errEl.classList.remove('hidden');
       return false;
     } finally {
@@ -1654,6 +1696,7 @@
 
     document.getElementById('btn-lock-app').addEventListener('click', () => {
       localStorage.removeItem(STORAGE_KEYS.PIN);
+      localStorage.removeItem(STORAGE_KEYS.CLOUD_SNAPSHOT);
       state.pin = '';
       document.getElementById('pin-input').value = '';
       closeModal('modal-settings');
@@ -1685,6 +1728,24 @@
 
     const savedPin = localStorage.getItem(STORAGE_KEYS.PIN);
     if (savedPin) {
+      state.pin = savedPin;
+      // 优先用本地快照 0.1 秒秒开页面，后台静默拉取云端最新数据
+      const snapshot = IS_CLOUD_MODE ? loadCloudSnapshot() : null;
+      if (snapshot) {
+        state.entries = snapshot.entries;
+        if (snapshot.familyTags) state.familyTags = snapshot.familyTags;
+        document.getElementById('entry-date-input').value = getTodayStr();
+        renderAll();
+        showPinGate(false);
+        loadAndRenderApp().catch((err) => {
+          const msg = String(err && (err.message || err));
+          if (msg.includes('INVALID_PIN')) {
+            handleRpcError(err);
+          }
+        });
+        return;
+      }
+
       const ok = await unlockWithPin(savedPin);
       if (ok) return;
     }
