@@ -1,0 +1,18 @@
+{
+  "name": "家庭成功日记 · 大大小小九九",
+  "short_name": "成功日记",
+  "description": "大大、小小、九九一家三口的每日成功小事记录本",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FAF6F0",
+  "theme_color": "#FAF6F0",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
